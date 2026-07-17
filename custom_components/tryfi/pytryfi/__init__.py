@@ -157,7 +157,6 @@ class PyTryFi(object):
     def updateWifiNetworks(self) -> str | None:
         updatedNetworks = []
         error_type = None
-        self._record_attempt("wifi")
         for householdId in self._householdIds:
             try:
                 wifiData = getWifiNetworks(self._session, householdId)
