@@ -207,10 +207,14 @@ class FiPet(object):
         if restObject is None:
             return None, None
         restSummary = restObject.get("restSummary")
+        if "restSummary" in restObject and (
+            restSummary is None or (isinstance(restSummary, dict) and not restSummary)
+        ):
+            LOGGER.debug("Sleep data is unavailable in the rest feed")
+            return None, None
         if not restSummary:
-            LOGGER.warning(
-                f"Can't extract sleep because restSummary is missing: {restObject}"
-            )
+            reason = "malformed" if "restSummary" in restObject else "missing"
+            LOGGER.warning("Can't extract sleep because restSummary is %s", reason)
             return None, None
         sleep = restSummary.get("sleepSecondsTotal")
         nap = restSummary.get("napSecondsTotal")

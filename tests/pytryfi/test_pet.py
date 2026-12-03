@@ -1,5 +1,6 @@
 import datetime
 import json
+import logging
 import pytest
 import requests
 import responses
@@ -457,6 +458,72 @@ def test_pet_extract_sleep_missing_amounts():
     assert sleep is None
     assert nap is None
     assert pet._extractSleep(None) == (None, None)
+
+
+@pytest.mark.parametrize("summary", [None, {}])
+def test_pet_extract_sleep_unavailable_is_not_a_warning(summary, caplog):
+    """An unavailable rest summary should not alarm users on every poll."""
+    pet = FiPet("test-pet")
+    with caplog.at_level(logging.DEBUG, logger="custom_components.tryfi.pytryfi.fiPet"):
+        assert pet._extractSleep({"restSummary": summary}) == (None, None)
+    assert any(
+        record.levelno == logging.DEBUG and "unavailable" in record.getMessage()
+        for record in caplog.records
+    )
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+def test_pet_extract_sleep_missing_field_still_warns_without_logging_payload(caplog):
+    """A missing response field can indicate schema drift and should remain visible."""
+    pet = FiPet("test-pet")
+    with caplog.at_level(logging.WARNING, logger="custom_components.tryfi.pytryfi.fiPet"):
+        assert pet._extractSleep({"example": "private-fixture-value"}) == (None, None)
+    assert len(caplog.records) == 1
+    assert "restSummary" in caplog.records[0].getMessage()
+    assert "private-fixture-value" not in caplog.text
+
+
+def test_pet_extract_sleep_available_values_do_not_warn(caplog):
+    """A zero value in a present summary remains zero."""
+    pet = FiPet("test-pet")
+    with caplog.at_level(logging.WARNING, logger="custom_components.tryfi.pytryfi.fiPet"):
+        assert pet._extractSleep(
+            {"restSummary": {"sleepSecondsTotal": "0", "napSecondsTotal": "60"}}
+        ) == (0, 60)
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("summary", [[], "", 0, False])
+def test_pet_extract_sleep_malformed_summary_warns(summary, caplog):
+    """Falsy, malformed summaries should not look like normal unavailability."""
+    pet = FiPet("test-pet")
+    with caplog.at_level(logging.WARNING, logger="custom_components.tryfi.pytryfi.fiPet"):
+        assert pet._extractSleep({"restSummary": summary}) == (None, None)
+    assert len(caplog.records) == 1
+    assert "malformed" in caplog.records[0].getMessage()
+
+
+def test_pet_update_rest_stats_with_one_unavailable_period():
+    """Unavailable daily data clears stale values while other periods update."""
+    pet = FiPet("test-pet")
+    pet._dailySleep, pet._dailyNap = 111, 222
+    stats = {
+        "dailyStat": {"restSummary": None},
+        "weeklyStat": {
+            "restSummary": {"sleepSecondsTotal": "42", "napSecondsTotal": "3"}
+        },
+        "monthlyStat": {
+            "restSummary": {"sleepSecondsTotal": "84", "napSecondsTotal": "6"}
+        },
+    }
+    with patch(
+        "custom_components.tryfi.pytryfi.common.query.getCurrentPetRestStats",
+        return_value=stats,
+    ):
+        assert pet.updateRestStats(requests.Session()) is True
+    assert (pet.dailySleep, pet.dailyNap) == (None, None)
+    assert (pet.weeklySleep, pet.weeklyNap) == (42, 3)
+    assert (pet.monthlySleep, pet.monthlyNap) == (84, 6)
 
 
 def test_pet_update_rest_stats_success_and_failure():
