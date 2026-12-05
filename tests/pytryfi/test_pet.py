@@ -493,9 +493,9 @@ def test_pet_extract_sleep_available_values_do_not_warn(caplog):
     assert not caplog.records
 
 
-@pytest.mark.parametrize("summary", [[], "", 0, False])
+@pytest.mark.parametrize("summary", [[], "", 0, False, ["unexpected"], "unexpected"])
 def test_pet_extract_sleep_malformed_summary_warns(summary, caplog):
-    """Falsy, malformed summaries should not look like normal unavailability."""
+    """Malformed summaries should not look like normal unavailability."""
     pet = FiPet("test-pet")
     with caplog.at_level(logging.WARNING, logger="custom_components.tryfi.pytryfi.fiPet"):
         assert pet._extractSleep({"restSummary": summary}) == (None, None)

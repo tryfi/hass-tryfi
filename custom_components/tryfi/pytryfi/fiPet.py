@@ -206,15 +206,18 @@ class FiPet(object):
     def _extractSleep(self, restObject: dict | None) -> tuple[int | None, int | None]:
         if restObject is None:
             return None, None
-        restSummary = restObject.get("restSummary")
-        if "restSummary" in restObject and (
-            restSummary is None or (isinstance(restSummary, dict) and not restSummary)
-        ):
+        if "restSummary" not in restObject:
+            LOGGER.warning("Can't extract sleep because restSummary is missing")
+            return None, None
+        restSummary = restObject["restSummary"]
+        if restSummary is None:
             LOGGER.debug("Sleep data is unavailable in the rest feed")
             return None, None
+        if not isinstance(restSummary, dict):
+            LOGGER.warning("Can't extract sleep because restSummary is malformed")
+            return None, None
         if not restSummary:
-            reason = "malformed" if "restSummary" in restObject else "missing"
-            LOGGER.warning("Can't extract sleep because restSummary is %s", reason)
+            LOGGER.debug("Sleep data is unavailable in the rest feed")
             return None, None
         sleep = restSummary.get("sleepSecondsTotal")
         nap = restSummary.get("napSecondsTotal")
