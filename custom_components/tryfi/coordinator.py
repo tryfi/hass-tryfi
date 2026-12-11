@@ -46,9 +46,22 @@ class TryFiDataUpdateCoordinator(DataUpdateCoordinator[PyTryFi]):
                 len(self.tryfi.wifiNetworks),
             )
 
+            # update() swallows per-area failures so one bad endpoint does not
+            # discard everything else. When every area failed there is no fresh
+            # data at all, so report the refresh as failed instead of leaving
+            # entities showing stale values as if they were current.
+            refresh_error = self.tryfi.last_refresh_error
+            if isinstance(refresh_error, str) and refresh_error:
+                raise UpdateFailed(
+                    f"Error communicating with TryFi API: {refresh_error}"
+                )
+
             # Check for state changes and fire events
             await self._check_state_changes()
 
+        except UpdateFailed:
+            self.recent_refresh_results.append(False)
+            raise
         except Exception as err:
             self.recent_refresh_results.append(False)
             raise UpdateFailed(f"Error communicating with TryFi API: {err}") from err

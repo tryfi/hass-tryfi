@@ -32,6 +32,7 @@ from custom_components.tryfi.pytryfi.common.query import (
     QUERY_PET_REST,
     REQUEST_FRAGMENTS_PET_ALL_INFO,
     REQUEST_GET_HOUSEHOLDS,
+    REQUEST_TIMEOUT,
     VAR_PET_ID,
     _execute,
     getBaseList,
@@ -423,6 +424,32 @@ def test_execute_invalid_method():
     with pytest.raises(TryFiError) as exc_info:
         _execute("https://api.tryfi.com/graphql", session, method="DELETE")  # type: ignore
     assert "Method Passed was invalid: DELETE" in str(exc_info.value)
+
+
+def test_execute_passes_timeout():
+    """Test _execute bounds every request so a hung connection cannot block forever."""
+    session = Mock()
+    _execute("https://api.tryfi.com/graphql", session, params={"query": "x"})
+    session.get.assert_called_once_with(
+        "https://api.tryfi.com/graphql", params={"query": "x"}, timeout=REQUEST_TIMEOUT
+    )
+    session.reset_mock()
+    _execute("https://api.tryfi.com/graphql", session, params={}, method="POST")
+    session.post.assert_called_once_with(
+        "https://api.tryfi.com/graphql", json={}, timeout=REQUEST_TIMEOUT
+    )
+
+
+@responses.activate
+def test_query_raises_on_timeout():
+    """Test a request timeout surfaces as an error instead of hanging."""
+    responses.add(
+        responses.GET,
+        url="https://api.tryfi.com/graphql?query=slow",
+        body=requests.exceptions.ReadTimeout("read timed out"),
+    )
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        query(requests.Session(), "slow")
 
 
 @responses.activate

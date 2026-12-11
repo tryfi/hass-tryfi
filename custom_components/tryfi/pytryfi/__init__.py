@@ -14,6 +14,7 @@ from .fiWifiNetwork import FiWifiNetwork
 from .common.query import (
     API_HOST_URL_BASE,
     API_LOGIN,
+    REQUEST_TIMEOUT,
     getHouseHolds,
     getBaseList,
     getWifiNetworks,
@@ -103,6 +104,7 @@ class PyTryFi(object):
     def updatePets(self) -> None:
         attempted = False
         error_type = None
+        self._record_attempt("behavior_stats")
         try:
             for pet in self._pets:
                 behavior: BehaviorRefresh | None = pet.updateAllDetails(self._session)
@@ -155,6 +157,7 @@ class PyTryFi(object):
     def updateWifiNetworks(self) -> str | None:
         updatedNetworks = []
         error_type = None
+        self._record_attempt("wifi")
         for householdId in self._householdIds:
             try:
                 wifiData = getWifiNetworks(self._session, householdId)
@@ -173,6 +176,11 @@ class PyTryFi(object):
                     exc_info=True,
                 )
                 error_type = error_type or type(e).__name__
+                # Keep the networks for this household from the last good fetch
+                # rather than dropping them because one request timed out.
+                updatedNetworks.extend(
+                    w for w in self._wifiNetworks if w.householdId == householdId
+                )
         self._wifiNetworks = updatedNetworks
         return error_type
 
@@ -197,12 +205,23 @@ class PyTryFi(object):
             ("pets", "pets", self.updatePets),
             ("wifi", "wifi networks", self.updateWifiNetworks),
         ):
+            self._record_attempt(area)
             try:
                 error_type = refresh()
             except Exception as e:
                 LOGGER.warning("failed to update %s: %s", label, e, exc_info=True)
                 error_type = type(e).__name__
             self._record_refresh(area, error_type)
+
+    def _record_attempt(self, area: str) -> None:
+        """Stamp the attempt before the request, so a hung refresh is visible."""
+        previous = self._refresh_status.get(area)
+        self._refresh_status[area] = RefreshStatus(
+            status="skipped",
+            last_attempt_at=datetime.now(UTC).isoformat(),
+            last_success_at=previous.last_success_at if previous else None,
+            error_type=previous.error_type if previous else None,
+        )
 
     def _record_refresh(
         self, area: str, error_type: str | None, *, attempted: bool = True
@@ -212,7 +231,7 @@ class PyTryFi(object):
         last_success_at = previous.last_success_at if previous else None
         status: Literal["success", "error", "skipped"] = "skipped"
         if attempted:
-            last_attempt_at = datetime.now(UTC).isoformat()
+            last_attempt_at = last_attempt_at or datetime.now(UTC).isoformat()
             status = "error" if error_type else "success"
             if error_type is None:
                 last_success_at = last_attempt_at
@@ -224,6 +243,14 @@ class PyTryFi(object):
     def refresh_status(self) -> dict[str, RefreshStatus]:
         """Return a snapshot of per-area refresh outcomes."""
         return self._refresh_status.copy()
+
+    @property
+    def last_refresh_error(self) -> str | None:
+        """Return an error type when no area refreshed successfully last cycle."""
+        statuses = [s for s in self._refresh_status.values() if s.status != "skipped"]
+        if not statuses or any(s.status == "success" for s in statuses):
+            return None
+        return "; ".join(sorted({s.error_type or "UnknownError" for s in statuses}))
 
     @property
     def currentUser(self):
@@ -270,7 +297,7 @@ class PyTryFi(object):
         }
 
         LOGGER.debug("Logging into TryFi")
-        response = self._session.post(url, data=params)
+        response = self._session.post(url, data=params, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
         # validate if the response contains error or not
         json = response.json()

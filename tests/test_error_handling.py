@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.tryfi.coordinator import TryFiDataUpdateCoordinator
 from custom_components.tryfi.light import TryFiPetLight
@@ -26,6 +27,45 @@ async def test_coordinator_update_failure(hass: HomeAssistant) -> None:
         await coordinator._async_update_data()
 
     assert "API Error" in str(exc_info.value)
+
+
+async def test_coordinator_reports_total_refresh_failure(hass: HomeAssistant) -> None:
+    """A refresh where every area failed must not look like a success.
+
+    update() swallows per-area errors so one bad endpoint keeps the rest, which
+    meant a fully failed poll still recorded a success and left entities
+    showing stale data as current.
+    """
+    mock_tryfi = Mock()
+    mock_tryfi.pets = []
+    mock_tryfi.bases = []
+    mock_tryfi.wifiNetworks = []
+    mock_tryfi.last_refresh_error = "ReadTimeout"
+
+    coordinator = TryFiDataUpdateCoordinator(hass, mock_tryfi, 30)
+
+    with pytest.raises(UpdateFailed) as exc_info:
+        await coordinator._async_update_data()
+
+    assert "ReadTimeout" in str(exc_info.value)
+    assert str(exc_info.value).count("TryFi API") == 1
+    assert list(coordinator.recent_refresh_results) == [False]
+
+
+async def test_coordinator_tolerates_partial_refresh_failure(
+    hass: HomeAssistant,
+) -> None:
+    """One failed area is not a failed poll; the rest of the data is still fresh."""
+    mock_tryfi = Mock()
+    mock_tryfi.pets = []
+    mock_tryfi.bases = []
+    mock_tryfi.wifiNetworks = []
+    mock_tryfi.last_refresh_error = None
+
+    coordinator = TryFiDataUpdateCoordinator(hass, mock_tryfi, 30)
+
+    assert await coordinator._async_update_data() is mock_tryfi
+    assert list(coordinator.recent_refresh_results) == [True]
 
 
 async def test_sensor_missing_stats(hass: HomeAssistant) -> None:
