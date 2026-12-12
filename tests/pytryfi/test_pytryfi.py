@@ -1,8 +1,11 @@
+from threading import Event, Thread
 from unittest.mock import patch
 
 import pytest
 import responses
+from requests.exceptions import ReadTimeout
 
+from custom_components.tryfi import pytryfi
 from custom_components.tryfi.pytryfi import PyTryFi
 from custom_components.tryfi.pytryfi.common.query import (
     FRAGMENT_BASE_DETAILS,
@@ -10,6 +13,7 @@ from custom_components.tryfi.pytryfi.common.query import (
     QUERY_GET_BASES,
     REQUEST_GET_HOUSEHOLDS,
 )
+from custom_components.tryfi.pytryfi.fiWifiNetwork import FiWifiNetwork
 from tests.pytryfi.utils import (
     GRAPHQL_BASE,
     GRAPHQL_PARTIAL_PET,
@@ -307,3 +311,85 @@ def test_pytryfi_update_pets():
     with patch.object(tryfi.pets[0], "updateAllDetails") as mock_update:
         tryfi.updatePets()
         mock_update.assert_called_once_with(tryfi.session)
+
+
+@responses.activate
+def test_refresh_attempt_recorded_before_request_hangs(caplog):
+    """A stalled refresh must still advance last_attempt_at.
+
+    The issue this guards (#61) showed an attempt time hours old while every
+    area reported success, because the timestamp was only written once the
+    request returned -- which never happened.
+    """
+    mock_multi_household_setup()
+    tryfi = PyTryFi("user@example.com", "password123")
+
+    started = Event()
+
+    def hang(*_args, **_kwargs):
+        started.set()
+        # Simulates a request blocked in DNS/connect until the timeout fires.
+        assert release.wait(timeout=5)
+        raise ReadTimeout("read timed out")
+
+    release = Event()
+    with (
+        patch.object(pytryfi, "getBaseList", side_effect=hang),
+        patch.object(pytryfi, "getWifiNetworks", return_value={}),
+        patch.object(tryfi, "updatePets"),
+    ):
+        worker = Thread(target=tryfi.update)
+        worker.start()
+        assert started.wait(timeout=5)
+
+        # The refresh is still blocked, but the attempt is already visible.
+        assert tryfi.refresh_status["bases"].last_attempt_at is not None
+        assert tryfi.refresh_status["bases"].status == "skipped"
+        assert tryfi.last_refresh_error is None
+
+        release.set()
+        worker.join(timeout=5)
+    assert not worker.is_alive()
+
+    bases = tryfi.refresh_status["bases"]
+    assert bases.status == "error"
+    assert bases.error_type == "ReadTimeout"
+    assert bases.last_attempt_at is not None
+    # The other areas still succeeded, so this is a partial failure only.
+    assert tryfi.last_refresh_error is None
+
+
+@responses.activate
+def test_last_refresh_error_only_when_every_area_failed():
+    """A total failure is what the coordinator escalates; partial ones are not."""
+    mock_multi_household_setup()
+    tryfi = PyTryFi("user@example.com", "password123")
+
+    with (
+        patch.object(pytryfi, "getBaseList", side_effect=ReadTimeout("base")),
+        patch.object(pytryfi, "getWifiNetworks", side_effect=ReadTimeout("wifi")),
+        patch.object(tryfi, "updatePets", side_effect=ConnectionError("pets")),
+    ):
+        tryfi.update()
+
+    assert tryfi.last_refresh_error == "ConnectionError; ReadTimeout"
+
+
+@responses.activate
+def test_refresh_keeps_wifi_networks_when_one_household_fails():
+    """A failed household must not drop the networks already loaded for it."""
+    mock_multi_household_setup()
+    tryfi = PyTryFi("user@example.com", "password123")
+    kept = FiWifiNetwork("kept-ssid", tryfi.householdIds[0])
+    tryfi._wifiNetworks = [kept]
+
+    def flaky(_session, householdId):
+        if householdId == tryfi.householdIds[0]:
+            raise TimeoutError("read timed out")
+        return {"networks": [{"ssid": "fresh-ssid", "state": "ENABLED"}]}
+
+    with patch.object(pytryfi, "getWifiNetworks", side_effect=flaky):
+        error_type = tryfi.updateWifiNetworks()
+
+    assert error_type == "TimeoutError"
+    assert [w.ssid for w in tryfi.wifiNetworks] == ["kept-ssid", "fresh-ssid"]

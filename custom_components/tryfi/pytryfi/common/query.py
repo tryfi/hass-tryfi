@@ -11,6 +11,11 @@ API_HOST_URL_BASE = "https://api.tryfi.com"
 API_GRAPHQL = "/graphql"
 API_LOGIN = "/auth/login"
 
+# requests defaults to no timeout, so a stalled DNS lookup or a hung connection
+# blocks the calling worker forever. That froze polling: the coordinator never
+# raised, and entities kept serving stale values. Bound every request instead.
+REQUEST_TIMEOUT = (10, 30)  # (connect, read) in seconds
+
 VAR_PET_ID = "__PET_ID__"
 VAR_HOUSEHOLD_ID = "__HOUSEHOLD_ID__"
 
@@ -352,9 +357,9 @@ def _execute(
     params=None,
 ) -> requests.Response:
     if method == "GET":
-        return session.get(url, params=params)
+        return session.get(url, params=params, timeout=REQUEST_TIMEOUT)
     elif method == "POST":
-        return session.post(url, json=params)
+        return session.post(url, json=params, timeout=REQUEST_TIMEOUT)
     else:
         raise TryFiError(
             f"Method Passed was invalid: {method}. Only GET and POST are supported"

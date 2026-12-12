@@ -167,7 +167,11 @@ async def test_diagnostics_redacts_structured_polling_value(hass: HomeAssistant)
 async def test_diagnostics_reports_partial_refreshes_and_recovery(
     hass: HomeAssistant,
 ):
-    """Track caught API failures and recovery independently with a fake clock."""
+    """Track caught API failures and recovery independently with a fake clock.
+
+    ``last_attempt_at`` is stamped when the refresh starts, so it advances on
+    every cycle, including cycles where a request then fails or hangs.
+    """
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_POLLING_RATE: -1})
     entry.add_to_hass(hass)
     with (
@@ -288,11 +292,12 @@ async def test_diagnostics_reports_partial_refreshes_and_recovery(
         result = await _get_diagnostics(hass, entry)
         updates = result["coordinator"]["updates"]
         assert updates["pets"]["error_type"] == "LookupError"
+        assert updates["pets"]["last_attempt_at"] == moments[3].isoformat()
         assert updates["pets"]["last_success_at"] == moments[1].isoformat()
         assert updates["behavior_stats"] == {
             **expected,
             "status": "skipped",
-            "last_attempt_at": moments[2].isoformat(),
+            "last_attempt_at": moments[3].isoformat(),
         }
 
         clock.now.return_value = moments[4]
