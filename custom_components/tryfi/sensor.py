@@ -640,6 +640,10 @@ class TryFiBaseSensor(TryFiSensorBase):
         if hasattr(base, "lastUpdated"):
             attrs["last_updated"] = base.lastUpdated
 
+        # Timestamp supplied by Fi, independent of the local refresh time.
+        if hasattr(base, "infoLastUpdated"):
+            attrs["info_last_updated"] = base.infoLastUpdated
+
         return attrs
 
 
