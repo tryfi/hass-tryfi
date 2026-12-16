@@ -21,6 +21,12 @@ jobs:
         with:
           version: '0.13.2'
 
+      - name: Verify manifest version matches release tag
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 scripts/check_manifest_version.py "$RELEASE_TAG"
+
       - uses: hacs/action@22.5.0
         with:
           category: integration
