@@ -17,7 +17,7 @@ class FiBase(object):
             self._longitude = None
         self._online = baseJSON["online"]
         self._onlineQuality = baseJSON["onlineQuality"]
-        self._lastUpdated = baseJSON["infoLastUpdated"]
+        self._infoLastUpdated = baseJSON.get("infoLastUpdated")
         self._networkName = baseJSON["networkName"]
         self._lastUpdated = datetime.datetime.now()
 
@@ -59,3 +59,7 @@ class FiBase(object):
     @property
     def lastUpdated(self):
         return self._lastUpdated
+
+    @property
+    def infoLastUpdated(self):
+        return self._infoLastUpdated
