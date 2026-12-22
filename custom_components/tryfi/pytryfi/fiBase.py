@@ -1,6 +1,3 @@
-import datetime
-
-
 class FiBase(object):
     def __init__(self, baseId):
         self._baseId = baseId
@@ -19,7 +16,6 @@ class FiBase(object):
         self._onlineQuality = baseJSON["onlineQuality"]
         self._lastUpdated = baseJSON["infoLastUpdated"]
         self._networkName = baseJSON["networkName"]
-        self._lastUpdated = datetime.datetime.now()
 
     def __str__(self):
         return f"Last Updated - {self.lastUpdated} - Base ID: {self.baseId} Name: {self.name} Online Status: {self.online} Wifi Network: {self.networkname} Located: {self.latitude},{self.longitude}"
